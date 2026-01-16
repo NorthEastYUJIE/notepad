@@ -8,7 +8,7 @@ android {
 
     defaultConfig {
         applicationId "com.example.android.notepad"
-        minSdkVersion 11
+        minSdkVersion 14
         targetSdkVersion 36
         testApplicationId "com.example.android.notepad.tests"
         testInstrumentationRunner "android.test.InstrumentationTestRunner"
@@ -20,5 +20,8 @@ android {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.txt'
         }
+    }
+    dependencies {
+        // 你原来已有的 implementation ……
     }
 }

@@ -16,10 +16,7 @@
 
 package com.example.android.notepad;
 
-import com.example.android.notepad.NotePad;
-
 import android.app.ListActivity;
-import android.app.SearchManager;
 import android.content.ClipboardManager;
 import android.content.ClipData;
 import android.content.ComponentName;
@@ -27,6 +24,7 @@ import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
@@ -36,6 +34,7 @@ import android.view.ContextMenu;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
+import android.view.SubMenu;
 import android.view.View;
 import android.view.ContextMenu.ContextMenuInfo;
 import android.widget.AdapterView;
@@ -79,15 +78,46 @@ public class NotesList extends ListActivity {
             NotePad.Notes.COLUMN_NAME_NOTE + " LIKE ?)";
 
     /* ================================================================
-     *  暗色主题预加载
+     *  1. 6 色主题：
+     * ================================================================ */
+    private static final String SP_THEME = "theme";
+    private static final int[] THEME_RES = {
+            android.R.style.Theme_DeviceDefault,          // 0 默认
+            android.R.style.Theme_DeviceDefault,          // 1 红
+            android.R.style.Theme_DeviceDefault,          // 2 绿
+            android.R.style.Theme_DeviceDefault,          // 3 蓝
+            android.R.style.Theme_DeviceDefault,          // 4 紫
+            android.R.style.Theme_Material                // 5 黑
+    };
+    private static final int[] COLOR_RES = {
+            0xfffafafa,   // 0 默认
+            0xffffebee,   // 1 红
+            0xfff1f8e9,   // 2 绿
+            0xffe3f2fd,   // 3 蓝
+            0xfff3e5f5,   // 4 紫
+            0xff212121    // 5 黑
+    };
+    private int mTheme = 0;
+
+    /* ================================================================
+     *  2. 单条导出 CSV：
+     * ================================================================ */
+    private static final int REQ_EXPORT_CSV = 100;
+    private Uri mExportSingleUri;
+
+    /* ================================================================
+     *  暗色主题预加载 + 全局背景色调
      * ================================================================ */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        if (getSharedPreferences("sp", MODE_PRIVATE).getBoolean("dark", false)) {
-            setTheme(android.R.style.Theme_Material);
-        }
+        // 读取主题索引
+        mTheme = getSharedPreferences("sp", MODE_PRIVATE).getInt(SP_THEME, 0);
+        setTheme(THEME_RES[mTheme]);
         super.onCreate(savedInstanceState);
         setDefaultKeyMode(DEFAULT_KEYS_SHORTCUT);
+
+        // 全局背景色调
+        getWindow().getDecorView().setBackgroundColor(COLOR_RES[mTheme]);
 
         Intent intent = getIntent();
         if (intent.getData() == null) {
@@ -122,7 +152,7 @@ public class NotesList extends ListActivity {
         adapter.setViewBinder(new SimpleCursorAdapter.ViewBinder() {
             @Override
             public boolean setViewValue(View view, Cursor cursor, int columnIndex) {
-                if (columnIndex == 2) { // COLUMN_NAME_MODIFICATION_DATE
+                if (columnIndex == 2) {
                     long ms = cursor.getLong(columnIndex);
                     String formatted = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
                             .format(new Date(ms));
@@ -137,7 +167,7 @@ public class NotesList extends ListActivity {
     }
 
     /* ================================================================
-     *  新增功能2 & 3：在选项菜单加入「导出」与「切换暗色主题」
+     *  选项菜单：搜索 + 6 色主题切换
      * ================================================================ */
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
@@ -157,13 +187,14 @@ public class NotesList extends ListActivity {
                 .setActionView(searchView)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
 
-        Intent intent = new Intent(null, getIntent().getData());
-        intent.addCategory(Intent.CATEGORY_ALTERNATIVE);
-        menu.addIntentOptions(Menu.CATEGORY_ALTERNATIVE, 0, 0,
-                new ComponentName(this, NotesList.class), null, intent, 0, null);
-
-        menu.add(0, 0x10, 0, "导出").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
-        menu.add(0, 0x20, 0, "切换暗色主题").setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+        /* 6 色主题子菜单 */
+        SubMenu themeMenu = menu.addSubMenu(0, 0x40, 0, "切换主题");
+        themeMenu.add(0, 0x401, 0, "默认");
+        themeMenu.add(0, 0x402, 0, "红色");
+        themeMenu.add(0, 0x403, 0, "绿色");
+        themeMenu.add(0, 0x404, 0, "蓝色");
+        themeMenu.add(0, 0x405, 0, "紫色");
+        themeMenu.add(0, 0x406, 0, "暗黑");
         return super.onCreateOptionsMenu(menu);
     }
 
@@ -209,7 +240,7 @@ public class NotesList extends ListActivity {
     }
 
     /* ================================================================
-     *  长按「标记完成」
+     *  长按上下文菜单：系统原有项 + ✅标记完成 + 单条导出CSV
      * ================================================================ */
     @Override
     public void onCreateContextMenu(ContextMenu menu, View view, ContextMenuInfo menuInfo) {
@@ -233,6 +264,7 @@ public class NotesList extends ListActivity {
                 new ComponentName(this, NotesList.class), null, intent, 0, null);
 
         menu.add(0, 0x30, 0, "标记完成");
+        menu.add(0, 0x50, 0, "导出CSV");
     }
 
     @Override
@@ -268,10 +300,53 @@ public class NotesList extends ListActivity {
                 }
             }
             return true;
+        } else if (id == 0x50) {      // 单条导出CSV
+            mExportSingleUri = noteUri;
+            String suggest = "note_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date()) + ".csv";
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .setType("text/comma-separated-values")
+                    .putExtra(Intent.EXTRA_TITLE, suggest);
+            startActivityForResult(intent, REQ_EXPORT_CSV);
+            return true;
         }
         return super.onContextItemSelected(item);
     }
 
+    /* ================================================================
+     *  接收系统返回的单条导出 URI
+     * ================================================================ */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_EXPORT_CSV && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri == null) return;
+            try (PrintWriter w = new PrintWriter(new OutputStreamWriter(
+                    getContentResolver().openOutputStream(uri), "UTF-8"))) {
+                w.println("ID,Title,Content,Modified");
+                Cursor c = getContentResolver().query(mExportSingleUri,
+                        new String[]{NotePad.Notes._ID,
+                                NotePad.Notes.COLUMN_NAME_TITLE,
+                                NotePad.Notes.COLUMN_NAME_NOTE,
+                                NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE},
+                        null, null, null);
+                if (c != null && c.moveToFirst()) {
+                    w.printf("%s,\"%s\",\"%s\",%s%n",
+                            c.getString(0),
+                            c.getString(1).replace("\"", "\"\""),
+                            c.getString(2).replace("\"", "\"\""),
+                            c.getString(3));
+                    c.close();
+                }
+                Toast.makeText(this, "已导出单条笔记", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "导出失败", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    /* ================================================================
+     *  选项菜单追加主题切换
+     * ================================================================ */
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         if (item.getItemId() == R.id.menu_add) {
@@ -280,12 +355,17 @@ public class NotesList extends ListActivity {
         } else if (item.getItemId() == R.id.menu_paste) {
             startActivity(new Intent(Intent.ACTION_PASTE, getIntent().getData()));
             return true;
-        } else if (item.getItemId() == 0x10) {      // 导出
+        } else if (item.getItemId() == 0x10) {      // 原有：全部导出
             exportCsv();
             return true;
-        } else if (item.getItemId() == 0x20) {      // 切换暗色主题
+        } else if (item.getItemId() == 0x20) {      // 原有：切换暗色
             boolean dark = getSharedPreferences("sp", MODE_PRIVATE).getBoolean("dark", false);
             getSharedPreferences("sp", MODE_PRIVATE).edit().putBoolean("dark", !dark).apply();
+            recreate();
+            return true;
+        } else if (item.getItemId() >= 0x401 && item.getItemId() <= 0x406) { // 6 色主题
+            int idx = item.getItemId() - 0x401;
+            getSharedPreferences("sp", MODE_PRIVATE).edit().putInt(SP_THEME, idx).apply();
             recreate();
             return true;
         }

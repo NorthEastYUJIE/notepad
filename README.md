@@ -30,11 +30,11 @@ NotePad-Android应用的介绍文档
         android:textColor="#66000000"
         android:singleLine="true" />
 
-/* ===== 设置创建/修改时间 ===== */
+ /* ===== 设置创建/修改时间 ===== */
         adapter.setViewBinder(new SimpleCursorAdapter.ViewBinder() {
             @Override
             public boolean setViewValue(View view, Cursor cursor, int columnIndex) {
-                if (columnIndex == 2) { // COLUMN_NAME_MODIFICATION_DATE
+                if (columnIndex == 2) { 
                     long ms = cursor.getLong(columnIndex);
                     String formatted = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
                             .format(new Date(ms));
@@ -70,6 +70,14 @@ NotePad-Android应用的介绍文档
                 NotePad.Notes.DEFAULT_SORT_ORDER);
         ((SimpleCursorAdapter) getListAdapter()).changeCursor(cursor);
     }
+    searchView.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
+            @Override public boolean onQueryTextSubmit(String query) { return true; }
+            @Override public boolean onQueryTextChange(String newText) {
+                mCurFilter = newText;
+                performQuery();
+                return true;
+            }
+        });
 
 结果：
 搜索标题查得到
@@ -87,16 +95,68 @@ NotePad-Android应用的介绍文档
 2.实现思路和技术实现
 思路：先把用户偏好里存的布尔值读出来 → 若为真就 setTheme() 应用暗色主题 → 用户再次点击时把值取反并 recreate()，Activity 会重新走 onCreate()，从而瞬间切换主题。
 实现：
-if (getSharedPreferences("sp", MODE_PRIVATE).getBoolean("dark", false)) {
-    setTheme(android.R.style.Theme_Material);   // ← 暗色
-}
+/* ================================================================
+     *  1. 6 色主题：
+     * ================================================================ */
+    private static final String SP_THEME = "theme";
+    private static final int[] THEME_RES = {
+            android.R.style.Theme_DeviceDefault,          // 0 默认
+            android.R.style.Theme_DeviceDefault,          // 1 红
+            android.R.style.Theme_DeviceDefault,          // 2 绿
+            android.R.style.Theme_DeviceDefault,          // 3 蓝
+            android.R.style.Theme_DeviceDefault,          // 4 紫
+            android.R.style.Theme_Material                // 5 黑
+    };
+    private static final int[] COLOR_RES = {
+            0xfffafafa,   // 0 默认
+            0xffffebee,   // 1 红
+            0xfff1f8e9,   // 2 绿
+            0xffe3f2fd,   // 3 蓝
+            0xfff3e5f5,   // 4 紫
+            0xff212121    // 5 黑
+    };
+    private int mTheme = 0;
 
-else if (item.getItemId() == 0x20) {      // 0x20 “切换暗色主题”菜单项
-    boolean dark = getSharedPreferences("sp", MODE_PRIVATE).getBoolean("dark", false);
-    getSharedPreferences("sp", MODE_PRIVATE).edit().putBoolean("dark", !dark).apply();
-    recreate();          
-    return true;
-}
+     // 读取主题索引
+        mTheme = getSharedPreferences("sp", MODE_PRIVATE).getInt(SP_THEME, 0);
+        setTheme(THEME_RES[mTheme]);
+        super.onCreate(savedInstanceState);
+        setDefaultKeyMode(DEFAULT_KEYS_SHORTCUT);
+
+        // 全局背景色调
+        getWindow().getDecorView().setBackgroundColor(COLOR_RES[mTheme]);
+
+         /* ================================================================
+     *  选项菜单：搜索 + 6 色主题切换
+     * ================================================================ */
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        MenuInflater inflater = getMenuInflater();
+        inflater.inflate(R.menu.list_options_menu, menu);
+
+        SearchView searchView = new SearchView(this);
+        searchView.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
+            @Override public boolean onQueryTextSubmit(String query) { return true; }
+            @Override public boolean onQueryTextChange(String newText) {
+                mCurFilter = newText;
+                performQuery();
+                return true;
+            }
+        });
+        menu.add(Menu.NONE, Menu.NONE, 1, "Search")
+                .setActionView(searchView)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+
+        /* 6 色主题子菜单 */
+        SubMenu themeMenu = menu.addSubMenu(0, 0x40, 0, "切换主题");
+        themeMenu.add(0, 0x401, 0, "默认");
+        themeMenu.add(0, 0x402, 0, "红色");
+        themeMenu.add(0, 0x403, 0, "绿色");
+        themeMenu.add(0, 0x404, 0, "蓝色");
+        themeMenu.add(0, 0x405, 0, "紫色");
+        themeMenu.add(0, 0x406, 0, "暗黑");
+        return super.onCreateOptionsMenu(menu);
+    }
 
 结果：
 切换暗色主题按钮
@@ -111,7 +171,10 @@ else if (item.getItemId() == 0x20) {      // 0x20 “切换暗色主题”菜单
 2.实现思路和技术实现
 思路：把数据库里所有笔记读出来 → 逐行拼成 ID,"标题","内容",修改时间 的 CSV 格式 → 用 UTF-8 写入 /Download/notes_时间戳.csv → 告诉用户导出成功。
 实现：
-private void exportCsv() {
+/* ================================================================
+     *  一键导出 csv
+     * ================================================================ */
+    private void exportCsv() {
         File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
         String fileName = "notes_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date()) + ".csv";
         File file = new File(dir, fileName);
@@ -138,6 +201,48 @@ private void exportCsv() {
         }
     }
 
+    else if (id == 0x50) {      // 单条导出CSV
+            mExportSingleUri = noteUri;
+            String suggest = "note_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(new Date()) + ".csv";
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .setType("text/comma-separated-values")
+                    .putExtra(Intent.EXTRA_TITLE, suggest);
+            startActivityForResult(intent, REQ_EXPORT_CSV);
+            return true;
+        }
+
+        /* ================================================================
+     *  接收系统返回的单条导出 URI
+     * ================================================================ */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_EXPORT_CSV && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri == null) return;
+            try (PrintWriter w = new PrintWriter(new OutputStreamWriter(
+                    getContentResolver().openOutputStream(uri), "UTF-8"))) {
+                w.println("ID,Title,Content,Modified");
+                Cursor c = getContentResolver().query(mExportSingleUri,
+                        new String[]{NotePad.Notes._ID,
+                                NotePad.Notes.COLUMN_NAME_TITLE,
+                                NotePad.Notes.COLUMN_NAME_NOTE,
+                                NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE},
+                        null, null, null);
+                if (c != null && c.moveToFirst()) {
+                    w.printf("%s,\"%s\",\"%s\",%s%n",
+                            c.getString(0),
+                            c.getString(1).replace("\"", "\"\""),
+                            c.getString(2).replace("\"", "\"\""),
+                            c.getString(3));
+                    c.close();
+                }
+                Toast.makeText(this, "已导出单条笔记", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "导出失败", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
 结果：
 导出成功截图
 ![alt text](b1f29f2eb1e2bc7ac02db04201f1949.png)
@@ -151,29 +256,7 @@ private void exportCsv() {
 2.实现思路和技术实现
 思路：拿到当前笔记 URI → 读原标题 → 无 ✅ 时拼成 "✅ 原标题" → ContentValues 更新回数据库 → 列表自动刷新即显示完成状态。
 实现：
-    @Override
-    public boolean onContextItemSelected(MenuItem item) {
-        AdapterView.AdapterContextMenuInfo info;
-        try {
-            info = (AdapterView.AdapterContextMenuInfo) item.getMenuInfo();
-        } catch (ClassCastException e) {
-            Log.e(TAG, "bad menuInfo", e);
-            return false;
-        }
-        Uri noteUri = ContentUris.withAppendedId(getIntent().getData(), info.id);
-        int id = item.getItemId();
-        if (id == R.id.context_open) {
-            startActivity(new Intent(Intent.ACTION_EDIT, noteUri));
-            return true;
-        } else if (id == R.id.context_copy) {
-            ClipboardManager clipboard = (ClipboardManager)
-                    getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newUri(getContentResolver(), "Note", noteUri));
-            return true;
-        } else if (id == R.id.context_delete) {
-            getContentResolver().delete(noteUri, null, null);
-            return true;
-        } else if (id == 0x30) {   // 标记完成
+    else if (id == 0x30) {   // 标记完成
             Cursor c = (Cursor) getListAdapter().getItem(info.position);
             if (c != null) {
                 String oldTitle = c.getString(COLUMN_INDEX_TITLE);
@@ -184,9 +267,7 @@ private void exportCsv() {
                 }
             }
             return true;
-        }
-        return super.onContextItemSelected(item);
-    }
+        } 
 
 结果：
 可点击标记完成
